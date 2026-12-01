@@ -57,7 +57,26 @@ def load_model_results(file_path: str) -> pd.DataFrame:
 # ============================================================
 # SECTION 6.1 - SIDEBAR SENSOR SELECTION AND DATA LOADING
 # ============================================================
-st.sidebar.title("Dashboard Filters")
+st.sidebar.title("NO₂ Prediction Project")
+page = st.sidebar.radio("Go to section", [
+    "1. Home", "2. Dataset", "3. Pre-processing", "4. Exploration (EDA)",
+    "5. Modelling", "6. Predict NO₂", "7. SHAP & Findings"
+])
+# Add the upload controls without modifying existing dashboard filters.
+st.sidebar.divider()
+st.sidebar.header("Data source")
+st.sidebar.caption("Upload compatible ASE measurements to estimate reference NO₂.")
+uploaded_file = st.sidebar.file_uploader(
+    "Upload a CSV with the same columns (optional)", type=["csv"], key="prediction_csv"
+)
+
+if uploaded_file is not None:
+    st.sidebar.success("Using your uploaded file for predictions")
+else:
+    st.sidebar.info("Using repository datasets for exploration")
+
+st.sidebar.divider()
+st.sidebar.header("Dashboard Filters")
 st.sidebar.write("Choose the ASE sensors, reference station and recording period.")
 # Allow multiple sensors to be selected simultaneously in the sidebar.
 selected_sensors = st.sidebar.multiselect(
@@ -66,101 +85,100 @@ selected_sensors = st.sidebar.multiselect(
 # Choose which reference station columns appear in tables and charts.
 selected_station = st.sidebar.selectbox("Reference monitoring station", ["Both", "SUD3", "QDP"])
 
-# Stop early when no sensor has been selected, avoiding empty-data errors.
-if not selected_sensors:
-    st.info("Select at least one ASE sensor in the sidebar to view the dashboard.")
-    st.stop()
-
-# Store each successfully loaded sensor table before combining them.
-loaded_frames = []
-# Load each selected sensor independently and check that its file exists.
-for sensor in selected_sensors:
-    path = DATA_FOLDER / SENSOR_FILES[sensor]
-    # Show a helpful error if a requested dataset has not been uploaded.
-    if not path.is_file():
-        st.error(f"Missing dataset: data/{path.name}. Upload this CSV to the repository's data folder.")
-        st.stop()
-    try:
-        # Use the cached CSV reader and attach the current sensor name.
-        loaded_frames.append(load_sensor_file(str(path), sensor))
-    # Handle file and CSV parsing errors with a readable dashboard message.
-    except (OSError, ValueError, pd.errors.ParserError) as error:
-        st.error(f"Unable to read {path.name}: {error}")
+if page in ["2. Dataset", "3. Pre-processing", "4. Exploration (EDA)"]:
+    # Stop early when no sensor has been selected, avoiding empty-data errors.
+    if not selected_sensors:
+        st.info("Select at least one ASE sensor in the sidebar to view the dashboard.")
         st.stop()
 
-# Keep the raw combined dataset separate from derived columns used for charts.
-# Stack selected datasets row-wise into one table for analysis.
-combined_df = pd.concat(loaded_frames, ignore_index=True)
-# These columns are needed by the date filter and NO₂ visualisations.
-required_columns = {"date", "ASE_NO2", "SUD3_NO2", "QDP_NO2"}
-# Detect absent columns before trying to access them later.
-missing_columns = required_columns - set(combined_df.columns)
-if missing_columns:
-    st.error("Required columns are missing: " + ", ".join(sorted(missing_columns)))
-    st.stop()
+    # Store each successfully loaded sensor table before combining them.
+    loaded_frames = []
+    # Load each selected sensor independently and check that its file exists.
+    for sensor in selected_sensors:
+        path = DATA_FOLDER / SENSOR_FILES[sensor]
+        # Show a helpful error if a requested dataset has not been uploaded.
+        if not path.is_file():
+            st.error(f"Missing dataset: data/{path.name}. Upload this CSV to the repository's data folder.")
+            st.stop()
+        try:
+            # Use the cached CSV reader and attach the current sensor name.
+            loaded_frames.append(load_sensor_file(str(path), sensor))
+        # Handle file and CSV parsing errors with a readable dashboard message.
+        except (OSError, ValueError, pd.errors.ParserError) as error:
+            st.error(f"Unable to read {path.name}: {error}")
+            st.stop()
 
-# The station selector chooses which reference measurements to display.
-# It does NOT filter observations by site: the raw CSV location mapping
-# would need to be verified before doing that.
-# Select one or both reference measurement columns without dropping any rows.
-reference_cols = (
-    list(REFERENCE_COLUMNS.values()) if selected_station == "Both"
-    else [REFERENCE_COLUMNS[selected_station]]
-)
+    # Keep the raw combined dataset separate from derived columns used for charts.
+    # Stack selected datasets row-wise into one table for analysis.
+    combined_df = pd.concat(loaded_frames, ignore_index=True)
+    # These columns are needed by the date filter and NO₂ visualisations.
+    required_columns = {"date", "ASE_NO2", "SUD3_NO2", "QDP_NO2"}
+    # Detect absent columns before trying to access them later.
+    missing_columns = required_columns - set(combined_df.columns)
+    if missing_columns:
+        st.error("Required columns are missing: " + ", ".join(sorted(missing_columns)))
+        st.stop()
 
-# ============================================================
-# SECTION 6.5 - DATE RANGE FILTER
-# ============================================================
-# Convert dates once and keep the original data for quality analysis.
-# Create a working copy so conversions do not change the raw quality statistics.
-chart_df = combined_df.copy()
-# Convert date text to timestamps; invalid entries become missing timestamps.
-chart_df["date"] = pd.to_datetime(chart_df["date"], errors="coerce")
-# Convert plotted values to numbers; nonnumeric entries become missing values.
-for col in ["ASE_NO2", *REFERENCE_COLUMNS.values()]:
-    chart_df[col] = pd.to_numeric(chart_df[col], errors="coerce")
-
-# Find the available recording period using only valid timestamps.
-valid_dates = chart_df["date"].dropna()
-# Avoid showing a date picker with invalid minimum or maximum dates.
-if valid_dates.empty:
-    st.sidebar.warning("No valid dates found; time-series charts are unavailable.")
-    filtered_df = chart_df.iloc[0:0].copy()
-else:
-    # Determine the earliest and latest dates across the selected sensor files.
-    earliest, latest = valid_dates.min().date(), valid_dates.max().date()
-    # Let users narrow the displayed graph period using the sidebar.
-    chosen_dates = st.sidebar.date_input(
-        "Recording period", value=(earliest, latest),
-        min_value=earliest, max_value=latest
+    # The station selector chooses which reference measurements to display.
+    # It does NOT filter observations by site: the raw CSV location mapping
+    # would need to be verified before doing that.
+    # Select one or both reference measurement columns without dropping any rows.
+    reference_cols = (
+        list(REFERENCE_COLUMNS.values()) if selected_station == "Both"
+        else [REFERENCE_COLUMNS[selected_station]]
     )
-    # A complete date range contains two values; a partial choice may contain one.
-    if isinstance(chosen_dates, (tuple, list)) and len(chosen_dates) == 2:
-        start_date, end_date = chosen_dates
-        # Only apply the filter when the date range is in chronological order.
-        if start_date <= end_date:
-            # Keep rows whose dates fall within the selected inclusive range.
-            filtered_df = chart_df.loc[
-                chart_df["date"].dt.date.between(start_date, end_date)
-            ].copy()
-        else:
-            st.sidebar.warning("Start date must be before the end date.")
-            filtered_df = chart_df.iloc[0:0].copy()
-    else:
-        st.sidebar.info("Select both a start and end date.")
+
+    # ============================================================
+    # SECTION 6.5 - DATE RANGE FILTER
+    # ============================================================
+    # Convert dates once and keep the original data for quality analysis.
+    # Create a working copy so conversions do not change the raw quality statistics.
+    chart_df = combined_df.copy()
+    # Convert date text to timestamps; invalid entries become missing timestamps.
+    chart_df["date"] = pd.to_datetime(chart_df["date"], errors="coerce")
+    # Convert plotted values to numbers; nonnumeric entries become missing values.
+    for col in ["ASE_NO2", *REFERENCE_COLUMNS.values()]:
+        chart_df[col] = pd.to_numeric(chart_df[col], errors="coerce")
+
+    # Find the available recording period using only valid timestamps.
+    valid_dates = chart_df["date"].dropna()
+    # Avoid showing a date picker with invalid minimum or maximum dates.
+    if valid_dates.empty:
+        st.sidebar.warning("No valid dates found; time-series charts are unavailable.")
         filtered_df = chart_df.iloc[0:0].copy()
+    else:
+        # Determine the earliest and latest dates across the selected sensor files.
+        earliest, latest = valid_dates.min().date(), valid_dates.max().date()
+        # Let users narrow the displayed graph period using the sidebar.
+        chosen_dates = st.sidebar.date_input(
+            "Recording period", value=(earliest, latest),
+            min_value=earliest, max_value=latest
+        )
+        # A complete date range contains two values; a partial choice may contain one.
+        if isinstance(chosen_dates, (tuple, list)) and len(chosen_dates) == 2:
+            start_date, end_date = chosen_dates
+            # Only apply the filter when the date range is in chronological order.
+            if start_date <= end_date:
+                # Keep rows whose dates fall within the selected inclusive range.
+                filtered_df = chart_df.loc[
+                    chart_df["date"].dt.date.between(start_date, end_date)
+                ].copy()
+            else:
+                st.sidebar.warning("Start date must be before the end date.")
+                filtered_df = chart_df.iloc[0:0].copy()
+        else:
+            st.sidebar.info("Select both a start and end date.")
+            filtered_df = chart_df.iloc[0:0].copy()
 
 # Tabs provide navigation without creating multiple Streamlit pages.
 # Organise the dashboard into four sections without requiring separate pages.
-overview_tab, graphs_tab, models_tab, quality_tab = st.tabs([
-    "Overview & Data", "Sensor Graphs", "Model Comparison", "Data Quality"
-])
+
 
 # ============================================================
 # SECTION 6.2 - OVERVIEW AND REFERENCE MEASUREMENTS
 # ============================================================
 # Display high-level totals and the original measurements for selected sensors.
-with overview_tab:
+if page == "2. Dataset":
     st.header("Project Overview")
     st.write(
         "Explore raw ASE sensor signals and NO₂ reference measurements "
@@ -187,7 +205,7 @@ with overview_tab:
 # SECTION 6.3 - INTERACTIVE TIME-SERIES GRAPHS
 # ============================================================
 # Show time-series plots only for the chosen date range.
-with graphs_tab:
+if page == "4. Exploration (EDA)":
     st.header("Interactive Sensor and Reference Graphs")
     # Explain what should be checked before the dashboard is submitted.
     st.caption(
@@ -251,7 +269,7 @@ with graphs_tab:
 # SECTION 6.4 - MACHINE LEARNING MODEL COMPARISON
 # ============================================================
 # Show saved model evaluation results rather than training models in Streamlit.
-with models_tab:
+if page == "5. Modelling":
     st.header("Machine Learning Model Comparison")
     st.write("Results exported from the four regression models in Colab Section 5.3.")
     # Locate the CSV exported from the Colab model evaluation section.
@@ -309,7 +327,7 @@ with models_tab:
 # SECTION 6.7 - DATA QUALITY AND DESCRIPTIVE STATISTICS
 # ============================================================
 # Analyse the original loaded rows, independently of the graph date filter.
-with quality_tab:
+if page == "3. Pre-processing":
     st.header("Data Quality and Statistics")
     st.write("These statistics use the original selected CSV rows, before date filtering.")
     # Use only source columns and the sensor identifier. No artificial
@@ -373,7 +391,7 @@ st.divider()
 st.caption(
     "Validation: check all nine CSVs, sensor/station/date filters, chart labels, "
     "missing-value counts and model_results.csv against the Colab notebook. "
-    "This dashboard displays saved model results; it does not retrain models."
+    "This dashboard displays saved evaluation results and uses a fitted pipeline for predictions; it does not retrain models."
 )
 
 # ============================================================
@@ -381,14 +399,6 @@ st.caption(
 # ============================================================
 import joblib
 import numpy as np
-
-# Add the upload controls without modifying existing dashboard filters.
-st.sidebar.divider()
-st.sidebar.header("Upload CSV Dataset")
-st.sidebar.caption("Upload compatible ASE measurements to estimate reference NO₂.")
-uploaded_file = st.sidebar.file_uploader(
-    "Choose a CSV file", type=["csv"], key="prediction_csv"
-)
 
 # Use the same seven features and order as Colab Section 4.1.
 prediction_features = [
@@ -401,7 +411,7 @@ pipeline_path = DATA_FOLDER / "gradient_boosting_pipeline.joblib"
 def load_prediction_pipeline(path, modified_time):
     return joblib.load(path)
 
-if uploaded_file is not None:
+if page == "6. Predict NO₂" and uploaded_file is not None:
     st.divider()
     st.header("Uploaded Dataset and NO₂ Predictions")
     st.caption("Separate from the original sensor filters and saved evaluation results.")
@@ -469,35 +479,39 @@ if uploaded_file is not None:
         st.error(f"Unable to process the uploaded dataset: {error}")
 
 
-# ============================================================
-# SECTION 6.10 - MACHINE LEARNING PIPELINE VISUALISATION
-# ============================================================
 
-st.sidebar.divider()
-st.sidebar.header("Machine Learning Pipeline")
-st.sidebar.caption("Stages used to generate NO₂ predictions.")
 
-# Define the stages of the existing prediction workflow.
-pipeline_steps = [
-    ("📂 CSV Upload", "Import sensor measurements"),
-    ("🔍 Data Validation", "Check required columns"),
-    ("⚙️ Data Preprocessing", "Convert numerical values"),
-    ("🧹 Median Imputation", "Handle missing values"),
-    ("🧠 Gradient Boosting", "Apply trained model"),
-    ("📊 NO₂ Predictions", "Generate predictions"),
-    ("💾 Export Results", "Download prediction CSV")
-]
+if page == "1. Home":
+    st.header("1. Project Overview")
+    st.write("Estimate reference NO₂ concentrations using low-cost ASE sensor measurements from Rouen, France.")
+    st.write("Explore the datasets, preprocessing, regression model results and SHAP explanations using the sidebar.")
+    st.info("Gradient Boosting achieved the lowest test RMSE in the original experiment.")
 
-# Display each stage in a separate sidebar container.
-for index, (title, description) in enumerate(pipeline_steps):
-    with st.sidebar.container(border=True):
-        st.markdown(f"**{index + 1}. {title}**")
-        st.caption(description)
+if page == "6. Predict NO₂" and uploaded_file is None:
+    st.header("6. Predict NO₂")
+    st.info("Upload a compatible CSV using the sidebar to generate predictions.")
+    st.write("Required predictors:", prediction_features)
 
-    # Display a downward arrow between consecutive stages.
-    if index < len(pipeline_steps) - 1:
-        st.sidebar.markdown(
-            "<div style='text-align:center;'>↓</div>",
-            unsafe_allow_html=True
-        )
-
+if page == "7. SHAP & Findings":
+    st.header("7. SHAP Analysis and Findings")
+    st.caption("Results exported from the original Gradient Boosting test-set SHAP analysis in Colab.")
+    importance_path = DATA_FOLDER / "shap_importance.csv"
+    if importance_path.is_file():
+        importance = pd.read_csv(importance_path)
+        st.dataframe(importance, hide_index=True)
+    else:
+        st.info("Export shap_importance.csv from Colab to display the exact feature rankings.")
+    for filename, title in [
+        ("shap_bar.png", "Global feature importance"),
+        ("shap_beeswarm.png", "SHAP summary plot"),
+        ("shap_waterfall.png", "Individual prediction explanation")
+    ]:
+        st.subheader(title)
+        path = DATA_FOLDER / filename
+        if path.is_file():
+            st.image(str(path))
+        else:
+            st.info(f"Add {filename} to the data folder to display this plot.")
+    st.subheader("Findings from the supplied SHAP results")
+    st.write("ASE_NO ranked first, followed by ASE_T and ASE_CO. ASE_PA ranked last. The example waterfall prediction was 30.068 µg/m³, compared with a baseline of 39.201 µg/m³.")
+    st.caption("SHAP explains model behaviour, not causal relationships. The individual example is not representative of every observation.")
