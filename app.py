@@ -493,80 +493,57 @@ if page == "6. Predict NO₂" and uploaded_file is None:
     st.write("Required predictors:", prediction_features)
 
 # ============================================================
-# SECTION 6.10 - DYNAMIC SHAP ANALYSIS AND FINDINGS
+# SECTION 6.10 - SHAP RESULTS FROM COLAB CSV
 # ============================================================
 if page == "7. SHAP & Findings":
-    import shap
-    import matplotlib.pyplot as plt
+    import plotly.graph_objects as go
 
     st.header("7. SHAP Analysis and Findings")
-    st.write("Explain predictions from the trained Gradient Boosting model.")
-    st.caption("These results describe the selected data sample, not necessarily the original Colab test set.")
-
-    sources = ["Selected ASE datasets"]
-    if uploaded_file is not None:
-        sources.append("Uploaded CSV")
-    source = st.radio("SHAP data source", sources)
-    sample_size = st.slider("Maximum observations to explain", 100, 1000, 500, step=100)
-
-    @st.cache_data(show_spinner=False)
-    def calculate_shap(path, modified_time, sample):
-        pipeline = load_prediction_pipeline(path, modified_time)
-        imputer = pipeline.named_steps["imputer"]
-        model = pipeline.named_steps["model"]
-        prepared = pd.DataFrame(imputer.transform(sample), columns=sample.columns)
-        return shap.TreeExplainer(model)(prepared)
-
-    try:
-        if not pipeline_path.is_file():
-            st.warning("Upload gradient_boosting_pipeline.joblib to the data folder.")
-        else:
-            if source == "Uploaded CSV":
-                uploaded_file.seek(0)
-                raw = pd.read_csv(uploaded_file, sep=None, engine="python", na_values=["NA"])
-                raw.columns = raw.columns.str.strip()
-            else:
-                if not selected_sensors:
-                    st.info("Select at least one ASE sensor in the sidebar.")
-                    st.stop()
-                raw = pd.concat([load_sensor_file(str(DATA_FOLDER / SENSOR_FILES[s]), s)
-                                 for s in selected_sensors], ignore_index=True)
-            missing = [f for f in prediction_features if f not in raw.columns]
-            if missing:
-                st.error("Required columns missing: " + ", ".join(missing))
-            elif raw.columns.duplicated().any():
-                st.error("Duplicate column names detected.")
-            else:
-                X = raw[prediction_features].apply(pd.to_numeric, errors="coerce")
-                X = X.replace([np.inf, -np.inf], np.nan).dropna(how="all")
-                if X.empty:
-                    st.warning("No valid predictor observations available.")
-                else:
-                    sample = X.sample(n=min(sample_size, len(X)), random_state=42).reset_index(drop=True)
-                    if st.checkbox("Calculate SHAP analysis", key="run_shap"):
-                        with st.spinner("Calculating SHAP values..."):
-                            values = calculate_shap(str(pipeline_path), pipeline_path.stat().st_mtime_ns, sample)
-                        importance = pd.DataFrame({"Feature": prediction_features,
-                            "Mean Absolute SHAP Value": np.abs(values.values).mean(axis=0)
-                        }).sort_values("Mean Absolute SHAP Value", ascending=False)
-                        st.metric("Observations analysed", len(sample))
-                        st.subheader("Feature Importance")
-                        st.dataframe(importance, hide_index=True)
-                        shap.plots.bar(values, max_display=7, show=False)
-                        st.pyplot(plt.gcf(), bbox_inches="tight")
-                        plt.close()
-                        st.subheader("SHAP Beeswarm Plot")
-                        shap.plots.beeswarm(values, max_display=7, show=False)
-                        st.pyplot(plt.gcf(), bbox_inches="tight")
-                        plt.close()
-                        st.subheader("Individual Prediction Explanation")
-                        observation = st.number_input("Observation in analysed sample", min_value=1, max_value=len(sample), value=1, step=1)
-                        shap.plots.waterfall(values[int(observation)-1], max_display=7, show=False)
-                        st.pyplot(plt.gcf(), bbox_inches="tight")
-                        plt.close()
-                        st.subheader("Findings")
-                        st.write(f"Most influential feature in this sample: **{importance.iloc[0]['Feature']}**.")
-                        st.caption("SHAP explains model predictions, not causal relationships. Repository samples may include training observations.")
-                        st.download_button("Download SHAP feature importance", importance.to_csv(index=False), "shap_importance.csv", "text/csv")
-    except Exception as error:
-        st.error(f"Unable to calculate SHAP: {error}")
+    st.caption("Saved SHAP explanations from the original Colab analysis, not the uploaded dataset.")
+    shap_path = DATA_FOLDER / "shap_results.csv"
+    if not shap_path.is_file():
+        st.warning("Upload shap_results.csv to the data folder.")
+    else:
+        try:
+            results = pd.read_csv(shap_path)
+            required = {"Observation", "Feature", "Feature_Value", "SHAP_Value", "Base_Value"}
+            if not required.issubset(results.columns) or results.empty:
+                raise ValueError("SHAP CSV is empty or missing required columns.")
+            for col in ["Feature_Value", "SHAP_Value", "Base_Value"]:
+                results[col] = pd.to_numeric(results[col], errors="raise")
+            if not np.isfinite(results[["Feature_Value", "SHAP_Value", "Base_Value"]]).all().all():
+                raise ValueError("SHAP CSV contains invalid numerical values.")
+            importance = results.assign(Absolute=results["SHAP_Value"].abs()).groupby("Feature", as_index=False)["Absolute"].mean().rename(columns={"Absolute": "Mean Absolute SHAP Value"}).sort_values("Mean Absolute SHAP Value", ascending=False)
+            st.metric("Observations analysed", results["Observation"].nunique())
+            st.subheader("Feature Importance")
+            st.dataframe(importance, hide_index=True)
+            st.plotly_chart(px.bar(importance, x="Mean Absolute SHAP Value", y="Feature", orientation="h", title="Gradient Boosting SHAP Importance").update_yaxes(autorange="reversed"), use_container_width=True)
+            st.subheader("SHAP Contribution Distribution")
+            # Normalise colours separately for each feature because units differ.
+            def scale(v):
+                span = v.max() - v.min()
+                return (v-v.min())/span if span else v*0+0.5
+            results["Relative feature value"] = results.groupby("Feature")["Feature_Value"].transform(scale)
+            plot_data = results.copy()
+            if len(plot_data) > 14000:
+                plot_data = plot_data.sample(14000, random_state=42)
+            fig = px.scatter(plot_data, x="SHAP_Value", y="Feature", color="Relative feature value", color_continuous_scale=["#008bff", "#ff0051"], range_color=[0,1], hover_data=["Observation", "Feature_Value"], category_orders={"Feature": importance["Feature"].tolist()}, title="SHAP contributions (low to high feature values)")
+            fig.update_yaxes(autorange="reversed")
+            fig.add_vline(x=0)
+            st.plotly_chart(fig, use_container_width=True)
+            st.caption("Interactive contribution scatter plot; not a density-stacked SHAP beeswarm. Colours are scaled within each feature.")
+            st.subheader("Individual Prediction Explanation")
+            obs = st.selectbox("Observation", results["Observation"].unique())
+            individual = results.loc[results["Observation"] == obs].copy()
+            individual = individual.sort_values("SHAP_Value", key=lambda v: v.abs(), ascending=False)
+            base = float(individual["Base_Value"].iloc[0])
+            prediction = base + individual["SHAP_Value"].sum()
+            st.metric("Predicted NO₂", f"{prediction:.3f} µg/m³")
+            fig = go.Figure(go.Waterfall(x=["Baseline", *individual["Feature"].tolist(), "Prediction"], y=[base, *individual["SHAP_Value"].tolist(), 0], measure=["absolute", *(["relative"]*len(individual)), "total"]))
+            fig.update_layout(title="Individual SHAP waterfall", yaxis_title="NO₂ (µg/m³)")
+            st.plotly_chart(fig, use_container_width=True)
+            st.write(f"Most influential feature: **{importance.iloc[0]['Feature']}**.")
+            st.caption("SHAP contributions explain model predictions, not causal effects.")
+            st.download_button("Download SHAP results", shap_path.read_bytes(), "shap_results.csv", "text/csv")
+        except Exception as error:
+            st.error(f"Unable to display SHAP results: {error}")
