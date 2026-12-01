@@ -492,26 +492,81 @@ if page == "6. Predict NO₂" and uploaded_file is None:
     st.info("Upload a compatible CSV using the sidebar to generate predictions.")
     st.write("Required predictors:", prediction_features)
 
+# ============================================================
+# SECTION 6.10 - DYNAMIC SHAP ANALYSIS AND FINDINGS
+# ============================================================
 if page == "7. SHAP & Findings":
+    import shap
+    import matplotlib.pyplot as plt
+
     st.header("7. SHAP Analysis and Findings")
-    st.caption("Results exported from the original Gradient Boosting test-set SHAP analysis in Colab.")
-    importance_path = DATA_FOLDER / "shap_importance.csv"
-    if importance_path.is_file():
-        importance = pd.read_csv(importance_path)
-        st.dataframe(importance, hide_index=True)
-    else:
-        st.info("Export shap_importance.csv from Colab to display the exact feature rankings.")
-    for filename, title in [
-        ("shap_bar.png", "Global feature importance"),
-        ("shap_beeswarm.png", "SHAP summary plot"),
-        ("shap_waterfall.png", "Individual prediction explanation")
-    ]:
-        st.subheader(title)
-        path = DATA_FOLDER / filename
-        if path.is_file():
-            st.image(str(path))
+    st.write("Explain predictions from the trained Gradient Boosting model.")
+    st.caption("These results describe the selected data sample, not necessarily the original Colab test set.")
+
+    sources = ["Selected ASE datasets"]
+    if uploaded_file is not None:
+        sources.append("Uploaded CSV")
+    source = st.radio("SHAP data source", sources)
+    sample_size = st.slider("Maximum observations to explain", 100, 1000, 500, step=100)
+
+    @st.cache_data(show_spinner=False)
+    def calculate_shap(path, modified_time, sample):
+        pipeline = load_prediction_pipeline(path, modified_time)
+        imputer = pipeline.named_steps["imputer"]
+        model = pipeline.named_steps["model"]
+        prepared = pd.DataFrame(imputer.transform(sample), columns=sample.columns)
+        return shap.TreeExplainer(model)(prepared)
+
+    try:
+        if not pipeline_path.is_file():
+            st.warning("Upload gradient_boosting_pipeline.joblib to the data folder.")
         else:
-            st.info(f"Add {filename} to the data folder to display this plot.")
-    st.subheader("Findings from the supplied SHAP results")
-    st.write("ASE_NO ranked first, followed by ASE_T and ASE_CO. ASE_PA ranked last. The example waterfall prediction was 30.068 µg/m³, compared with a baseline of 39.201 µg/m³.")
-    st.caption("SHAP explains model behaviour, not causal relationships. The individual example is not representative of every observation.")
+            if source == "Uploaded CSV":
+                uploaded_file.seek(0)
+                raw = pd.read_csv(uploaded_file, sep=None, engine="python", na_values=["NA"])
+                raw.columns = raw.columns.str.strip()
+            else:
+                if not selected_sensors:
+                    st.info("Select at least one ASE sensor in the sidebar.")
+                    st.stop()
+                raw = pd.concat([load_sensor_file(str(DATA_FOLDER / SENSOR_FILES[s]), s)
+                                 for s in selected_sensors], ignore_index=True)
+            missing = [f for f in prediction_features if f not in raw.columns]
+            if missing:
+                st.error("Required columns missing: " + ", ".join(missing))
+            elif raw.columns.duplicated().any():
+                st.error("Duplicate column names detected.")
+            else:
+                X = raw[prediction_features].apply(pd.to_numeric, errors="coerce")
+                X = X.replace([np.inf, -np.inf], np.nan).dropna(how="all")
+                if X.empty:
+                    st.warning("No valid predictor observations available.")
+                else:
+                    sample = X.sample(n=min(sample_size, len(X)), random_state=42).reset_index(drop=True)
+                    if st.checkbox("Calculate SHAP analysis", key="run_shap"):
+                        with st.spinner("Calculating SHAP values..."):
+                            values = calculate_shap(str(pipeline_path), pipeline_path.stat().st_mtime_ns, sample)
+                        importance = pd.DataFrame({"Feature": prediction_features,
+                            "Mean Absolute SHAP Value": np.abs(values.values).mean(axis=0)
+                        }).sort_values("Mean Absolute SHAP Value", ascending=False)
+                        st.metric("Observations analysed", len(sample))
+                        st.subheader("Feature Importance")
+                        st.dataframe(importance, hide_index=True)
+                        shap.plots.bar(values, max_display=7, show=False)
+                        st.pyplot(plt.gcf(), bbox_inches="tight")
+                        plt.close()
+                        st.subheader("SHAP Beeswarm Plot")
+                        shap.plots.beeswarm(values, max_display=7, show=False)
+                        st.pyplot(plt.gcf(), bbox_inches="tight")
+                        plt.close()
+                        st.subheader("Individual Prediction Explanation")
+                        observation = st.number_input("Observation in analysed sample", min_value=1, max_value=len(sample), value=1, step=1)
+                        shap.plots.waterfall(values[int(observation)-1], max_display=7, show=False)
+                        st.pyplot(plt.gcf(), bbox_inches="tight")
+                        plt.close()
+                        st.subheader("Findings")
+                        st.write(f"Most influential feature in this sample: **{importance.iloc[0]['Feature']}**.")
+                        st.caption("SHAP explains model predictions, not causal relationships. Repository samples may include training observations.")
+                        st.download_button("Download SHAP feature importance", importance.to_csv(index=False), "shap_importance.csv", "text/csv")
+    except Exception as error:
+        st.error(f"Unable to calculate SHAP: {error}")
