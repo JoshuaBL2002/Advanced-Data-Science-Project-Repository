@@ -1,8 +1,9 @@
 streamlit
 pandas
-numpy
+numpy==2.4.6
 plotly
-scikit-learn
-joblib
-shap
+scikit-learn==1.6.1
+joblib==1.5.1
+shap==0.54.1
 matplotlib
+scipy==1.16.3
