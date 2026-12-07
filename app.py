@@ -32,6 +32,12 @@ st.markdown(
     """
     <style>
     [data-testid="stSidebar"] { background-color: #a51d2d; }
+    [data-testid="stSidebar"] [data-testid="stCaptionContainer"],
+    [data-testid="stSidebar"] [data-testid="stCaptionContainer"] p,
+    [data-testid="stSidebar"] [data-testid="stCaptionContainer"] span {
+        color: #ffffff !important;
+        opacity: 1;
+    }
     [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
     [data-testid="stSidebar"] h1,
     [data-testid="stSidebar"] h2,
@@ -552,7 +558,6 @@ if page == "7. SHAP & Findings":
             st.plotly_chart(px.bar(importance, x="Mean Absolute SHAP Value", y="Feature", orientation="h", title="Gradient Boosting SHAP Importance").update_yaxes(autorange="reversed"), use_container_width=True)
             st.subheader("SHAP Contribution Distribution")
             # Normalise colours separately for each feature because units differ.
-            
             def scale(v):
                 span = v.max() - v.min()
                 return (v-v.min())/span if span else v*0+0.5
@@ -565,23 +570,3 @@ if page == "7. SHAP & Findings":
             fig.add_vline(x=0)
             st.plotly_chart(fig, use_container_width=True)
             st.caption("Interactive contribution scatter plot; not a density-stacked SHAP beeswarm. Colours are scaled within each feature.")
-            st.subheader("Individual Prediction Explanation")
-            obs = st.selectbox("Observation", results["Observation"].unique())
-            individual = results.loc[results["Observation"] == obs].copy()
-            individual = individual.sort_values("SHAP_Value", key=lambda v: v.abs(), ascending=False)
-            base = float(individual["Base_Value"].iloc[0])
-            prediction = base + individual["SHAP_Value"].sum()
-            st.metric("Predicted NO₂", f"{prediction:.3f} µg/m³")
-            fig = go.Figure(go.Waterfall(x=["Baseline", *individual["Feature"].tolist(), "Prediction"], y=[base, *individual["SHAP_Value"].tolist(), 0], measure=["absolute", *(["relative"]*len(individual)), "total"]))
-            fig.update_layout(title="Individual SHAP waterfall", yaxis_title="NO₂ (µg/m³)")
-            st.plotly_chart(fig, use_container_width=True)
-            st.write(f"Most influential feature: **{importance.iloc[0]['Feature']}**.")
-            st.caption("SHAP contributions explain model predictions, not causal effects.")
-            st.download_button("Download SHAP results", shap_path.read_bytes(), "shap_results.csv", "text/csv")
-        except Exception as error:
-            st.error(f"Unable to display SHAP results: {error}")
-
-
-# Footer
-st.divider()
-st.caption("Advanced Data Science (COMP11068) | Predicting NO₂ Concentrations Using Machine Learning")
