@@ -547,26 +547,3 @@ if page == "7. SHAP & Findings":
             required = {"Observation", "Feature", "Feature_Value", "SHAP_Value", "Base_Value"}
             if not required.issubset(results.columns) or results.empty:
                 raise ValueError("SHAP CSV is empty or missing required columns.")
-            for col in ["Feature_Value", "SHAP_Value", "Base_Value"]:
-                results[col] = pd.to_numeric(results[col], errors="raise")
-            if not np.isfinite(results[["Feature_Value", "SHAP_Value", "Base_Value"]]).all().all():
-                raise ValueError("SHAP CSV contains invalid numerical values.")
-            importance = results.assign(Absolute=results["SHAP_Value"].abs()).groupby("Feature", as_index=False)["Absolute"].mean().rename(columns={"Absolute": "Mean Absolute SHAP Value"}).sort_values("Mean Absolute SHAP Value", ascending=False)
-            st.metric("Observations analysed", results["Observation"].nunique())
-            st.subheader("Feature Importance")
-            st.dataframe(importance, hide_index=True)
-            st.plotly_chart(px.bar(importance, x="Mean Absolute SHAP Value", y="Feature", orientation="h", title="Gradient Boosting SHAP Importance").update_yaxes(autorange="reversed"), use_container_width=True)
-            st.subheader("SHAP Contribution Distribution")
-            # Normalise colours separately for each feature because units differ.
-            def scale(v):
-                span = v.max() - v.min()
-                return (v-v.min())/span if span else v*0+0.5
-            results["Relative feature value"] = results.groupby("Feature")["Feature_Value"].transform(scale)
-            plot_data = results.copy()
-            if len(plot_data) > 14000:
-                plot_data = plot_data.sample(14000, random_state=42)
-            fig = px.scatter(plot_data, x="SHAP_Value", y="Feature", color="Relative feature value", color_continuous_scale=["#008bff", "#ff0051"], range_color=[0,1], hover_data=["Observation", "Feature_Value"], category_orders={"Feature": importance["Feature"].tolist()}, title="SHAP contributions (low to high feature values)")
-            fig.update_yaxes(autorange="reversed")
-            fig.add_vline(x=0)
-            st.plotly_chart(fig, use_container_width=True)
-            st.caption("Interactive contribution scatter plot; not a density-stacked SHAP beeswarm. Colours are scaled within each feature.")
