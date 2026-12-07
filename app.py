@@ -4,16 +4,21 @@ Expected repository structure:
     app.py
     requirements.txt
     data/ASE4.csv ... data/ASE13.csv
-    data/model_results.csv  (exported from Colab Section 5.3)
+    data/model_results.csv
+    data/gradient_boosting_pipeline.joblib
+    data/shap_results.csv
 """
 
 # Path provides a platform-independent way to build paths to local files.
 from pathlib import Path
 
 # Pandas handles the tabular CSV data and the summary calculations.
+import joblib
+import numpy as np
 import pandas as pd
 # Plotly Express creates the interactive line and bar charts.
 import plotly.express as px
+import plotly.graph_objects as go
 # Streamlit supplies the dashboard controls, tables, tabs and messages.
 import streamlit as st
 
@@ -22,6 +27,26 @@ import streamlit as st
 # ============================================================
 # Set the browser title, icon and wide layout before drawing page elements.
 st.set_page_config(page_title="NO₂ Prediction Dashboard", page_icon="🌍", layout="wide")
+# Red sidebar with readable text and light input controls.
+st.markdown(
+    """
+    <style>
+    [data-testid="stSidebar"] { background-color: #a51d2d; }
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
+    [data-testid="stSidebar"] h1,
+    [data-testid="stSidebar"] h2,
+    [data-testid="stSidebar"] h3,
+    [data-testid="stSidebar"] [data-testid="stWidgetLabel"] p,
+    [data-testid="stSidebar"] [role="radiogroup"] label { color: white; }
+    [data-testid="stSidebar"] [data-testid="stAlert"] p,
+    [data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] p { color: #222; }
+    [data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] { background: #fff; color: #222; }
+    [data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] small { color: #444; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 st.title("Air Quality NO₂ Prediction Dashboard")
 st.caption("Advanced Data Science Project | ASE Sensor Analysis and Machine Learning")
 
@@ -39,7 +64,6 @@ REFERENCE_COLUMNS = {"SUD3": "SUD3_NO2", "QDP": "QDP_NO2"}
 
 # Cache CSV reading so changing a filter does not repeatedly reload the same files.
 @st.cache_data(show_spinner=False)
-# Read one CSV file; caching avoids unnecessary repeated disk reads.
 # Add the selected sensor label so rows remain identifiable after combining files.
 def load_sensor_file(file_path: str, sensor_name: str) -> pd.DataFrame:
     # The original datasets use semicolon delimiters and 'NA' for missing values.
@@ -83,7 +107,7 @@ selected_sensors = st.sidebar.multiselect(
     "ASE sensors", options=list(SENSOR_FILES), default=["ASE4", "ASE5"]
 )
 # Choose which reference station columns appear in tables and charts.
-selected_station = st.sidebar.selectbox("Reference monitoring station", ["Both", "SUD3", "QDP"])
+selected_station = st.sidebar.selectbox("Reference station measurements to display", ["Both", "SUD3", "QDP"])
 
 if page in ["2. Dataset", "3. Pre-processing", "4. Exploration (EDA)"]:
     # Stop early when no sensor has been selected, avoiding empty-data errors.
@@ -169,9 +193,6 @@ if page in ["2. Dataset", "3. Pre-processing", "4. Exploration (EDA)"]:
         else:
             st.sidebar.info("Select both a start and end date.")
             filtered_df = chart_df.iloc[0:0].copy()
-
-# Tabs provide navigation without creating multiple Streamlit pages.
-# Organise the dashboard into four sections without requiring separate pages.
 
 
 # ============================================================
@@ -312,12 +333,20 @@ if page == "5. Modelling":
                     st.plotly_chart(fig_models, use_container_width=True)
                 else:
                     st.info("Select models with valid results to display a comparison.")
-                # Ignore models without RMSE values when identifying the lowest error.
-                valid_rmse = results_df.dropna(subset=["RMSE"])
-                if not valid_rmse.empty:
-                    # Find the row corresponding to the smallest available RMSE.
-                    best = valid_rmse.loc[valid_rmse["RMSE"].idxmin()]
-                    st.success(f"Lowest RMSE: {best['Model']} ({best['RMSE']:.4f})")
+                # Identify the best model among the selected models and metric.
+                if not selected_results.empty:
+                    best_index = (
+                        selected_results[metric].idxmax()
+                        if metric == "R2"
+                        else selected_results[metric].idxmin()
+                    )
+                    best = selected_results.loc[best_index]
+                    metric_label = "R²" if metric == "R2" else metric
+                    unit = "" if metric == "R2" else " µg/m³"
+                    st.success(
+                        f"Best model for {metric_label}: "
+                        f"{best['Model']} ({best[metric]:.3f}{unit})"
+                    )
                 st.caption("Lower MAE and RMSE are better; higher R² is generally better.")
         # Handle file and CSV parsing errors with a readable dashboard message.
         except (OSError, ValueError, pd.errors.ParserError) as error:
@@ -384,21 +413,8 @@ if page == "3. Pre-processing":
     st.dataframe(by_sensor, use_container_width=True, hide_index=True)
 
 # ============================================================
-# SECTION 6.8 - FINAL TESTING NOTES
-# ============================================================
-st.divider()
-# Explain what should be checked before the dashboard is submitted.
-st.caption(
-    "Validation: check all nine CSVs, sensor/station/date filters, chart labels, "
-    "missing-value counts and model_results.csv against the Colab notebook. "
-    "This dashboard displays saved evaluation results and uses a fitted pipeline for predictions; it does not retrain models."
-)
-
-# ============================================================
 # SECTION 6.9 - CSV UPLOAD AND NO2 PREDICTION PIPELINE
 # ============================================================
-import joblib
-import numpy as np
 
 # Use the same seven features and order as Colab Section 4.1.
 prediction_features = [
@@ -479,13 +495,30 @@ if page == "6. Predict NO₂" and uploaded_file is not None:
         st.error(f"Unable to process the uploaded dataset: {error}")
 
 
-
-
 if page == "1. Home":
     st.header("1. Project Overview")
-    st.write("Estimate reference NO₂ concentrations using low-cost ASE sensor measurements from Rouen, France.")
-    st.write("Explore the datasets, preprocessing, regression model results and SHAP explanations using the sidebar.")
-    st.info("Gradient Boosting achieved the lowest test RMSE in the original experiment.")
+    st.write(
+        "This project investigates the effectiveness of machine learning "
+        "regression models in predicting reference NO₂ concentrations using "
+        "low-cost ASE sensor measurements from Rouen, France."
+    )
+    st.caption("Summary of the original Colab experiment.")
+    a, b, c = st.columns(3)
+    a.metric("ASE Sensors", "9")
+    b.metric("Original Observations", "30,219")
+    c.metric("Cleaned Observations", "28,739")
+
+    st.subheader("Best Performing Model")
+    st.success("Gradient Boosting Regression")
+    a, b, c = st.columns(3)
+    a.metric("MAE", "8.860 µg/m³")
+    b.metric("RMSE", "12.887 µg/m³")
+    c.metric("R²", "0.709")
+    st.write(
+        "Use the sidebar to explore the datasets, preprocessing, model "
+        "performance, predictions and SHAP explanations."
+    )
+
 
 if page == "6. Predict NO₂" and uploaded_file is None:
     st.header("6. Predict NO₂")
@@ -496,7 +529,6 @@ if page == "6. Predict NO₂" and uploaded_file is None:
 # SECTION 6.10 - SHAP RESULTS FROM COLAB CSV
 # ============================================================
 if page == "7. SHAP & Findings":
-    import plotly.graph_objects as go
 
     st.header("7. SHAP Analysis and Findings")
     st.caption("Saved SHAP explanations from the original Colab analysis, not the uploaded dataset.")
@@ -520,6 +552,7 @@ if page == "7. SHAP & Findings":
             st.plotly_chart(px.bar(importance, x="Mean Absolute SHAP Value", y="Feature", orientation="h", title="Gradient Boosting SHAP Importance").update_yaxes(autorange="reversed"), use_container_width=True)
             st.subheader("SHAP Contribution Distribution")
             # Normalise colours separately for each feature because units differ.
+            
             def scale(v):
                 span = v.max() - v.min()
                 return (v-v.min())/span if span else v*0+0.5
@@ -547,3 +580,8 @@ if page == "7. SHAP & Findings":
             st.download_button("Download SHAP results", shap_path.read_bytes(), "shap_results.csv", "text/csv")
         except Exception as error:
             st.error(f"Unable to display SHAP results: {error}")
+
+
+# Footer
+st.divider()
+st.caption("Advanced Data Science (COMP11068) | Predicting NO₂ Concentrations Using Machine Learning")
