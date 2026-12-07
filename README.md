@@ -1,9 +1,9 @@
 # Advanced Data Science Project (B01744689)
 
-Predicting (NO2) concentrations using low-cost air quality sensors and machine learning.
+Predicting (NO₂) concentrations using low-cost air quality sensors and machine learning.
 
 ## Dataset
-Air quality low-cost sensors and monitoring stationsNO2 raw dataset in Rouen (France).zip
+Air quality low-cost sensors and monitoring stations NO2 raw dataset in Rouen (France).zip
 - Nine ASE air quality sensor datasets.
 - 30,219 original observations.
 - 28,739 observations following data preprocessing.
