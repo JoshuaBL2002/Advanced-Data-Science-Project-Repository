@@ -89,7 +89,7 @@ page = st.sidebar.radio("Go to section", [
 # Add the upload controls without modifying existing dashboard filters.
 st.sidebar.divider()
 st.sidebar.header("Data source")
-st.sidebar.caption("Upload compatible ASE measurements to estimate reference NO₂.")
+st.sidebar.markdown('<p style="color: #ffffff !important; font-size: 0.875rem;">Upload compatible ASE measurements to estimate reference NO₂.</p>', unsafe_allow_html=True)
 uploaded_file = st.sidebar.file_uploader(
     "Upload a CSV with the same columns (optional)", type=["csv"], key="prediction_csv"
 )
